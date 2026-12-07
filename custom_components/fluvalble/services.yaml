@@ -61,3 +61,14 @@ set_pro_program:
       default: true
       selector:
         boolean:
+
+save_profile:
+  target:
+    entity:
+      integration: fluvalble
+      domain: light
+  fields:
+    name:
+      example: "Planted Daylight"
+      selector:
+        text:

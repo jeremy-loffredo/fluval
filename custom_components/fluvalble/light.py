@@ -177,3 +177,7 @@ class FluvalLight(FluvalEntity, LightEntity):
     async def async_get_programs(self) -> dict[str, Any]:
         """Dienst fluvalble.get_programs: Automatik-, Profi-Programm und zeitgesteuerte Effekte der Lampe."""
         return self.coordinator.programs()
+
+    async def async_save_profile(self, name: str | None = None) -> None:
+        """Dienst fluvalble.save_profile: aktuelles Profi-Programm der Lampe unter einem Namen speichern."""
+        await self.coordinator.async_save_profile(name=name)

@@ -49,6 +49,7 @@ from .const import (
     POLL_CONNECTED,
     POLL_MAX,
     POLL_ON_DEMAND,
+    PROFILE_NAME_MAX,
     PROFILES_MAX,
     PROXY_AUTO,
     RESTORE_BACKOFF,
@@ -181,6 +182,7 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         self._idle_unsub: CALLBACK_TYPE | None = None
         self._reconnect_unsub: CALLBACK_TYPE | None = None
         self._stopping = False
+        self.profile_name = ""
         self.object_prefix = "fluval"
 
     def _detect_product(self, hass: HomeAssistant, entry: ConfigEntry) -> Product:
@@ -673,8 +675,22 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         self.note(f"Profil „{name}“ wird geladen")
         await self.async_set_pro_program(list(profile.points), activate=True)
 
-    async def async_save_profile(self) -> str:
+    def set_profile_name(self, name: str) -> None:
+        self.profile_name = name.strip()
+        self.async_update_listeners()
+
+    async def async_save_profile(self, name: str | None = None) -> str:
         """Save the professional program the lamp holds right now (e.g. picked in the app) as a new profile."""
+        from_field = name is None
+        custom = (self.profile_name if name is None else name).strip()
+        if not from_field and not custom:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="profile_name_empty")
+        if len(custom) > PROFILE_NAME_MAX:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="profile_name_too_long",
+                translation_placeholders={"max": str(PROFILE_NAME_MAX)},
+            )
         try:
             fresh = await self.link.status()
         except FluvalError as err:
@@ -698,8 +714,10 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="bad_points", translation_placeholders={"error": str(err)}
             ) from err
-        texts = await async_get_translations(self.hass, self.hass.config.language, "selector", {DOMAIN})
-        base = texts.get(f"component.{DOMAIN}.selector.profile_name.options.default", "Profile")
+        base = "Profile"
+        if not custom:
+            texts = await async_get_translations(self.hass, self.hass.config.language, "selector", {DOMAIN})
+            base = texts.get(f"component.{DOMAIN}.selector.profile_name.options.default", "Profile")
         # From here on no await: the list must be the current one (the options dialog may have changed it meanwhile).
         saved = self.profiles
         current = profile_store.normalize(points)
@@ -714,8 +732,14 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
                 translation_placeholders={"max": str(PROFILES_MAX)},
             )
         names = {p.name for p in saved}
-        name = next(f"{base} {n}" for n in itertools.count(len(saved) + 1) if f"{base} {n}" not in names)
-        profile = profile_store.Profile(name, current)
+        if custom and custom in names:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="profile_name_taken",
+                translation_placeholders={"name": custom},
+            )
+        chosen = custom or next(f"{base} {n}" for n in itertools.count(len(saved) + 1) if f"{base} {n}" not in names)
+        profile = profile_store.Profile(chosen, current)
         self.hass.config_entries.async_update_entry(
             self.config_entry,
             options={
@@ -725,9 +749,11 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
                 ),
             },
         )
-        self.note(f"Profil „{name}“ gespeichert: {len(profile.points)} Stützpunkte")
+        if from_field and custom:
+            self.profile_name = ""
+        self.note(f"Profil „{chosen}“ gespeichert: {len(profile.points)} Stützpunkte")
         self.async_update_listeners()
-        return name
+        return chosen
 
     # --- Effekte nach Wetter -----------------------------------------------------------------------------
 

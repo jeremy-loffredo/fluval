@@ -155,6 +155,11 @@
         "name": "Hold state"
       }
     },
+    "text": {
+      "profile_name": {
+        "name": "Profile name"
+      }
+    },
     "button": {
       "sync_clock": {
         "name": "Sync clock"
@@ -278,6 +283,16 @@
           "description": "Switch the mode to professional afterwards."
         }
       }
+    },
+    "save_profile": {
+      "name": "Save program as profile",
+      "description": "Saves the lamp's active professional program as a named profile.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Profile name (optional; if omitted, uses the Profile name input or automatic numbering)."
+        }
+      }
     }
   },
   "exceptions": {
@@ -325,6 +340,15 @@
     },
     "pro_unreadable": {
       "message": "The lamp reported no readable professional program (missing or unknown format). Try again."
+    },
+    "profile_name_empty": {
+      "message": "Please enter a profile name."
+    },
+    "profile_name_taken": {
+      "message": "Another profile is already named {name}."
+    },
+    "profile_name_too_long": {
+      "message": "The profile name may have at most {max} characters."
     }
   },
   "issues": {

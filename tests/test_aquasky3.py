@@ -684,17 +684,26 @@ async def test_aquasky_profiles_and_options(hass: HomeAssistant, aquasky: MockCo
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.aquasky_mode", "option": "professional"}, blocking=True
     )
+    await hass.services.async_call(
+        "text", "set_value", {"entity_id": "text.aquasky_profile_name", "value": "Planted"}, blocking=True
+    )
     await hass.services.async_call("button", "press", {"entity_id": "button.aquasky_save_profile"}, blocking=True)
     await hass.async_block_till_done()
-    assert hass.states.get("select.aquasky_profile").state == "Profil 1"
+    assert hass.states.get("select.aquasky_profile").state == "Planted"
+    assert hass.states.get("text.aquasky_profile_name").state == ""
     saved = profiles.load(aquasky.options, channel_count=4)
-    assert len(saved) == 1 and len(saved[0].points) == 4 and len(saved[0].points[0].levels) == 4
+    assert (
+        len(saved) == 1
+        and saved[0].name == "Planted"
+        and len(saved[0].points) == 4
+        and len(saved[0].points[0].levels) == 4
+    )
 
     # Rename in options flow (verifies 4-channel profile loading in FluvalOptionsFlow)
     result = await hass.config_entries.options.async_init(aquasky.entry_id)
     assert result["type"] is FlowResultType.MENU
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles"})
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"profiles": "Profil 1"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"profiles": "Planted"})
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"name": "Daylight", "delete": False})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()

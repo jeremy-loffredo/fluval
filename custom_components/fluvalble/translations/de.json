@@ -155,6 +155,11 @@
         "name": "Zustand halten"
       }
     },
+    "text": {
+      "profile_name": {
+        "name": "Profilname"
+      }
+    },
     "button": {
       "sync_clock": {
         "name": "Uhr stellen"
@@ -278,6 +283,16 @@
           "description": "Danach gleich auf „professional“ umschalten."
         }
       }
+    },
+    "save_profile": {
+      "name": "Programm als Profil speichern",
+      "description": "Speichert das aktive Profi-Programm der Lampe als benanntes Profil.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Profilname (optional; ohne Angabe wird das Feld „Profilname“ oder eine automatische Nummer verwendet)."
+        }
+      }
     }
   },
   "exceptions": {
@@ -325,6 +340,15 @@
     },
     "pro_unreadable": {
       "message": "Die Lampe hat kein lesbares Profi-Programm gemeldet (fehlt oder unbekanntes Format). Bitte noch einmal versuchen."
+    },
+    "profile_name_empty": {
+      "message": "Bitte einen Profilnamen eingeben."
+    },
+    "profile_name_taken": {
+      "message": "Ein anderes Profil heißt schon {name}."
+    },
+    "profile_name_too_long": {
+      "message": "Der Profilname darf höchstens {max} Zeichen haben."
     }
   },
   "issues": {

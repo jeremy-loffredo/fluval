@@ -64,6 +64,11 @@
         }
       }
     },
+    "text": {
+      "profile_name": {
+        "default": "mdi:tag-text-outline"
+      }
+    },
     "button": {
       "sync_clock": {
         "default": "mdi:clock-check-outline"
@@ -107,6 +112,9 @@
     },
     "set_pro_program": {
       "service": "mdi:chart-timeline-variant"
+    },
+    "save_profile": {
+      "service": "mdi:content-save-plus-outline"
     }
   }
 }

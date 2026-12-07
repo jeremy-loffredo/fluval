@@ -82,6 +82,7 @@ The entry reloads when the options are saved. Once profiles exist, the options f
 | `number.<name>_red`, `_green`, `_blue`, `_white` | AquaSky 3.0: four RGBW channels, 0 to 100 %, plus 11 native weather/moon effects |
 | `select.<name>_mode` | `manual` (Home Assistant decides the colour), `automatic` or `professional` (the lamp's program) |
 | `select.<name>_profile` | Saved profiles. Picking one writes it into the lamp and switches to `professional`. Shows the one running. |
+| `text.<name>_profile_name` | Optional name to use when pressing **Save program as profile** (leave empty for automatic *Profile 1*, *Profile 2* …) |
 | `button.<name>_save_profile` | Save the professional program the lamp holds right now as a new profile |
 | `switch.<name>_hold_state` | Home Assistant restores what it last set (late echoes, the lamp's own scene after power-on or a power cut), at most once a minute |
 
@@ -191,7 +192,7 @@ Returns `auto` (sunrise, sunset, ramps, sleep time, day and night values), `prof
 The FluvalConnect app keeps its profiles on the phone and the lamp stores only the active professional program, so Home Assistant keeps its own list:
 
 1. **Pick a profile in the app** (or write one with `set_pro_program`). The app needs the only connection: switch off **Keep connected** or wait for a gap. **Hold state** switches the mode back, but the program stays in the lamp, so saving still works.
-2. **Press Save program as profile.** It is saved as *Profile 1*, *Profile 2* … (up to 20, names up to 100 characters). A program already saved is not stored twice.
+2. **Optionally enter a name** in **Profile name** (`text.<name>_profile_name`), then **press Save program as profile** (or call `fluvalble.save_profile` with `name`). Leave it blank for *Profile 1*, *Profile 2* … (up to 20, names up to 100 characters). A program already saved is not stored twice.
 3. **Rename or delete** under **Options > Rename or delete a profile**.
 
 The profile select shows the running profile when the mode is `professional` and the program in the lamp matches it, otherwise unknown. The app does not know these profiles; it simply shows the program that is in the lamp.

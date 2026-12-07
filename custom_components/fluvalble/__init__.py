@@ -28,6 +28,7 @@ PLATFORMS = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TEXT,
 ]
 
 type FluvalConfigEntry = ConfigEntry[FluvalCoordinator]
@@ -97,6 +98,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("activate", default=True): cv.boolean,
         },
         func="async_set_pro_program",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "save_profile",
+        entity_domain=LIGHT_DOMAIN,
+        schema={vol.Optional("name"): cv.string},
+        func="async_save_profile",
     )
     return True
 

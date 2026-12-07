@@ -339,3 +339,54 @@ async def test_only_unreadable_entries_kept_by_settings(hass: HomeAssistant, loa
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"keep_connected": False})
     await hass.async_block_till_done()
     assert loaded.options["profiles"] == [FUTURE]
+
+
+async def test_save_with_custom_name_text_and_service(hass: HomeAssistant, loaded, lamp: FakeLamp):
+    name_entity = f"text.{PREFIX}_profile_name"
+    assert hass.states.get(name_entity).state == ""
+    await set_mode(hass, "professional")
+
+    # Naming via the Profile name text entity + Save button clears the text box after saving.
+    await hass.services.async_call(
+        "text", "set_value", {"entity_id": name_entity, "value": "  Coral Daylight  "}, blocking=True
+    )
+    assert hass.states.get(name_entity).state == "Coral Daylight"
+    await press(hass)
+    assert saved(loaded) == {"Coral Daylight": LAMP_POINTS}
+    assert hass.states.get(SELECT).state == "Coral Daylight"
+    assert hass.states.get(name_entity).state == ""
+
+    # Naming via the fluvalble.save_profile service directly
+    lamp.pro = bytes((2, 8, 0, 0, 0, 0, 0, 0, 12, 0, 10, 20, 30, 40, 50))
+    await hass.services.async_call(
+        DOMAIN,
+        "save_profile",
+        {"entity_id": f"light.{PREFIX}_light", "name": "  Evening Blue  "},
+        blocking=True,
+    )
+    assert saved(loaded) == {"Coral Daylight": LAMP_POINTS, "Evening Blue": OTHER_POINTS}
+    assert hass.states.get(SELECT).state == "Evening Blue"
+
+    # Validation: duplicate name, explicit blank name, too long name
+    lamp.pro = bytes((2, 7, 0, 0, 0, 0, 0, 0, 11, 0, 5, 5, 5, 5, 5))
+    with pytest.raises(HomeAssistantError, match="already named Coral Daylight"):
+        await hass.services.async_call(
+            DOMAIN,
+            "save_profile",
+            {"entity_id": f"light.{PREFIX}_light", "name": "Coral Daylight"},
+            blocking=True,
+        )
+    with pytest.raises(HomeAssistantError, match="enter a profile name"):
+        await hass.services.async_call(
+            DOMAIN,
+            "save_profile",
+            {"entity_id": f"light.{PREFIX}_light", "name": "   "},
+            blocking=True,
+        )
+    with pytest.raises(HomeAssistantError, match=f"at most {PROFILE_NAME_MAX} characters"):
+        await hass.services.async_call(
+            DOMAIN,
+            "save_profile",
+            {"entity_id": f"light.{PREFIX}_light", "name": "x" * (PROFILE_NAME_MAX + 1)},
+            blocking=True,
+        )
