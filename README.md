@@ -80,10 +80,10 @@ The entry reloads when the options are saved. Once profiles exist, the options f
 | `number.<name>_pink`, `_cyan`, `_blue`, `_purple`, `_cold_white` | Reef models: one channel each, 0 to 100 %. Above 0 switches on, all at 0 really switches off. |
 | `number.<name>_pink`, `_blue`, `_cold_white`, `_pure_white`, `_warm_white` | Plant models, the same |
 | `number.<name>_red`, `_green`, `_blue`, `_white` | AquaSky 3.0: four RGBW channels, 0 to 100 %, plus 11 native weather/moon effects |
-| `select.<name>_preset` | AquaSky 3.0 only: built-in RGBW presets, onboard lamp presets (P1–P4), and your own custom local colour presets |
+| `select.<name>_preset` | AquaSky 3.0 only: built-in RGBW presets, onboard lamp presets (`Lamp P1`–`Lamp P4`), and up to 20 custom local presets (managed under **Settings > Devices & services > Fluval Aquarium LED > ⚙️ > Colour presets**) |
 | `select.<name>_effect` | One-click native lamp effects (4 on Reef/Plant, 11 on AquaSky 3.0) |
 | `select.<name>_mode` | `manual` (Home Assistant decides the colour), `automatic` or `professional` (the lamp's program) |
-| `select.<name>_profile` | Saved 24-hour schedule profiles (shown once at least one is saved under **Configure → Schedule profiles**). Picking one writes it into the lamp and switches to `professional`. |
+| `select.<name>_profile` | Saved 24-hour schedule profiles (shown once at least one is saved under **Settings > Devices & services > Fluval Aquarium LED > ⚙️ > Schedule profiles**). Picking one writes it into the lamp and switches to `professional`. |
 | `switch.<name>_hold_state` | Home Assistant restores what it last set (late echoes, the lamp's own scene after power-on or a power cut), at most once a minute |
 
 <details>
@@ -154,6 +154,50 @@ data:
 </details>
 
 <details>
+<summary>Colour presets (AquaSky 3.0)</summary>
+
+On models that support RGBW colour presets (AquaSky 3.0), `select.<name>_preset` gives one-click manual lighting looks:
+
+- **8 built-in RGBW presets** (Balanced Community, Natural Daylight, High-Tech Planted, Warm Sunrise / Sunset, Crisp Cool White, Deep Blue / Actinics, Moonlight, Viewing / Photo).
+- **Onboard lamp presets (`Lamp P1`–`Lamp P4`)** read directly from the lamp's hardware memory (keys `105–108`).
+- **Up to 20 custom local presets** stored in Home Assistant:
+  1. Dial in the colour mix you want using the RGBW light popup or the Red / Green / Blue / White sliders.
+  2. Open **Settings > Devices & services > Fluval Aquarium LED**, click the **⚙️ (Configure)** gear icon next to your lamp (note: this is in the integration's options dialog, not the *Configuration* card on the device page), and choose **Colour presets** to save, rename, or delete custom presets.
+  3. Or save directly from an automation / Developer Tools:
+
+```yaml
+action: fluvalble.save_preset
+target:
+  entity_id: light.aquasky_light
+data:
+  name: "Feeding Glow"
+```
+
+</details>
+
+<details>
+<summary>Automatic schedule with <code>fluvalble.set_auto_program</code></summary>
+
+Write sunrise, sunset, optional sleep time, and day/night channel levels directly into the lamp's Automatic schedule:
+
+```yaml
+action: fluvalble.set_auto_program
+target:
+  entity_id: light.aquasky_light
+data:
+  sunrise: "07:30"
+  sunrise_ramp_min: 45
+  sunset: "19:30"
+  sunset_ramp_min: 30
+  sleep: "22:30"
+  day: { red: 35, green: 35, blue: 20, white: 80 }
+  night: { blue: 5 }
+  activate: true
+```
+
+</details>
+
+<details>
 <summary>Timed effects with <code>fluvalble.set_timed_effects</code></summary>
 
 As in the app: up to 7 windows in which the lamp plays an effect by itself, stored in the lamp. An empty list deletes all.
@@ -193,8 +237,8 @@ Returns `auto` (sunrise, sunset, ramps, sleep time, day and night values), `prof
 The FluvalConnect app keeps its profiles on the phone and the lamp stores only the active professional program, so Home Assistant keeps its own list:
 
 1. **Pick a profile in the app** (or write one with `set_pro_program`). The app needs the only connection: switch off **Keep connected** or wait for a gap. **Hold state** switches the mode back, but the program stays in the lamp, so saving still works.
-2. **Open Configure → Schedule profiles → Save current lamp schedule as profile** (or call `fluvalble.save_profile` with `name`). Up to 20 profiles, names up to 100 characters. A program already saved is not stored twice.
-3. **Rename or delete** under **Configure → Schedule profiles → Rename or delete a schedule profile**.
+2. **Open Settings > Devices & services > Fluval Aquarium LED > ⚙️ (Configure) > Schedule profiles > Save current lamp schedule as profile** (or call `fluvalble.save_profile` with `name`). Up to 20 profiles, names up to 100 characters. A program already saved is not stored twice.
+3. **Rename or delete** under **Settings > Devices & services > Fluval Aquarium LED > ⚙️ (Configure) > Schedule profiles > Rename or delete a schedule profile**.
 
 The profile select shows the running profile when the mode is `professional` and the program in the lamp matches it, otherwise unknown. The app does not know these profiles; it simply shows the program that is in the lamp.
 
