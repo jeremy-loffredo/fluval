@@ -675,8 +675,11 @@ async def test_weather_effects(hass: HomeAssistant, prod, lamp, freezer):
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
 
+    assert hass.states.get(f"select.{P}_weather_effects") is None
+    assert hass.states.get(f"number.{P}_weather_effect_minutes") is None
     hass.states.async_set("weather.wetterstation", "cloudy", {})
     result = await hass.config_entries.options.async_init(prod.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"keep_connected": True, "weather_entity": "weather.wetterstation"}
     )
@@ -717,8 +720,11 @@ async def test_weather_effect_start_failure_resets(hass: HomeAssistant, prod, la
     """Scheitert der Effekt-Befehl, wird der Wetter-Effekt verworfen (sonst bliebe er als „läuft“ hängen)."""
     from custom_components.fluvalble.coordinator import FluvalCoordinator
 
+    assert hass.states.get(f"select.{P}_weather_effects") is None
+    assert hass.states.get(f"number.{P}_weather_effect_minutes") is None
     hass.states.async_set("weather.wetterstation", "cloudy", {})
     result = await hass.config_entries.options.async_init(prod.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"keep_connected": True, "weather_entity": "weather.wetterstation"}
     )
@@ -905,6 +911,7 @@ async def test_weather_effect_ends_after_restart(hass: HomeAssistant, prod, lamp
     """A weather effect is temporary: a restart while it runs must not turn it into a lasting wish."""
     hass.states.async_set("weather.station", "cloudy", {})
     result = await hass.config_entries.options.async_init(prod.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"keep_connected": True, "weather_entity": "weather.station"}
     )
@@ -934,6 +941,7 @@ async def test_weather_effect_expired_during_restart(hass: HomeAssistant, prod, 
     """Home Assistant was down longer than the effect: it ends right after the start."""
     hass.states.async_set("weather.station", "cloudy", {})
     result = await hass.config_entries.options.async_init(prod.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"keep_connected": True, "weather_entity": "weather.station"}
     )
@@ -967,6 +975,7 @@ async def test_stored_weather_effect_unreadable_is_ignored(hass: HomeAssistant, 
 async def _storm(hass: HomeAssistant, prod) -> None:
     hass.states.async_set("weather.station", "cloudy", {})
     result = await hass.config_entries.options.async_init(prod.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     await hass.config_entries.options.async_configure(
         result["flow_id"], {"keep_connected": True, "weather_entity": "weather.station"}
     )

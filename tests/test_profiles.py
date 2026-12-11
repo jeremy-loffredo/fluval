@@ -1,4 +1,4 @@
-"""Saved profiles: button saves the lamp's professional program, select writes one back, options rename/delete."""
+"""Saved schedule profiles: service/options save the lamp's pro program, select writes it back, options manage it."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from custom_components.fluvalble.protocol import ProPoint
 from .conftest import ENTRY_ID, MAC, FakeLamp
 
 PREFIX = "reefnano4_0_000001"
+LIGHT = f"light.{PREFIX}_light"
 SELECT = f"select.{PREFIX}_profile"
-SAVE = f"button.{PREFIX}_save_profile"
 # Program of the fake lamp (conftest): 09:00 dark, 10:00 day mix, 20:00 evening, 22:00 dark.
 LAMP_POINTS = [[540, 0, 0, 0, 0, 0], [600, 22, 77, 100, 66, 44], [1200, 25, 0, 25, 10, 0], [1320, 0, 0, 0, 0, 0]]
 OTHER_POINTS = [[480, 0, 0, 0, 0, 0], [720, 10, 20, 30, 40, 50]]
@@ -59,8 +59,11 @@ async def set_mode(hass: HomeAssistant, mode: str) -> None:
     await hass.async_block_till_done()
 
 
-async def press(hass: HomeAssistant) -> None:
-    await hass.services.async_call("button", "press", {"entity_id": SAVE}, blocking=True)
+async def save(hass: HomeAssistant, name: str | None = None) -> None:
+    data: dict[str, Any] = {"entity_id": LIGHT}
+    if name is not None:
+        data["name"] = name
+    await hass.services.async_call(DOMAIN, "save_profile", data, blocking=True)
     await hass.async_block_till_done()
 
 
@@ -74,26 +77,29 @@ def saved(e: MockConfigEntry) -> dict[str, list]:
 
 
 async def test_save_and_apply(hass: HomeAssistant, loaded, lamp: FakeLamp):
-    state = hass.states.get(SELECT)
-    assert state.state == STATE_UNKNOWN and state.attributes["options"] == []
+    # No profiles yet: the profile select is hidden until the first profile is saved,
+    # and the obsolete text/button entities are gone.
+    assert hass.states.get(SELECT) is None
+    assert hass.states.get(f"button.{PREFIX}_save_profile") is None
+    assert hass.states.get(f"text.{PREFIX}_profile_name") is None
 
     await set_mode(hass, "professional")  # the select shows the profile only while it runs
     coordinator, connects = loaded.runtime_data, lamp.connects
-    await press(hass)
+    await save(hass)
     assert saved(loaded) == {"Profil 1": LAMP_POINTS}
     # Saving changes the options but must not reload the entry (that would drop the Bluetooth connection).
     assert loaded.runtime_data is coordinator and lamp.connects == connects
     state = hass.states.get(SELECT)
-    assert state.state == "Profil 1" and state.attributes["options"] == ["Profil 1"]
+    assert state is not None and state.state == "Profil 1" and state.attributes["options"] == ["Profil 1"]
     assert loaded.options["keep_connected"] is True  # other options stay
 
     # Same program again: nothing new, the user learns under which name it is saved.
     with pytest.raises(HomeAssistantError, match="already saved as profile Profil 1"):
-        await press(hass)
+        await save(hass)
 
-    # Another program picked in the app → the select no longer matches, the button saves it as profile 2.
+    # Another program picked in the app → the select no longer matches, saving creates profile 2.
     lamp.pro = bytes((2, 8, 0, 0, 0, 0, 0, 0, 12, 0, 10, 20, 30, 40, 50))
-    await press(hass)
+    await save(hass)
     assert saved(loaded) == {"Profil 1": LAMP_POINTS, "Profil 2": OTHER_POINTS}
     assert hass.states.get(SELECT).state == "Profil 2"
 
@@ -111,7 +117,7 @@ async def test_save_and_apply(hass: HomeAssistant, loaded, lamp: FakeLamp):
 async def test_save_needs_program_and_lamp(hass: HomeAssistant, loaded, lamp: FakeLamp):
     lamp.pro = bytes((0,))
     with pytest.raises(HomeAssistantError, match="holds no professional program"):
-        await press(hass)
+        await save(hass)
     lamp.offline = True
     await loaded.runtime_data.link.disconnect()
     with pytest.raises(HomeAssistantError, match="Could not connect"):
@@ -126,12 +132,12 @@ async def test_save_needs_program_and_lamp(hass: HomeAssistant, loaded, lamp: Fa
 )
 async def test_save_limit(hass: HomeAssistant, loaded):
     with pytest.raises(HomeAssistantError, match=f"At most {PROFILES_MAX} profiles"):
-        await press(hass)
+        await save(hass)
 
 
 @pytest.mark.parametrize("loaded", [{"profiles": [{"name": "Profil 2", "points": OTHER_POINTS}]}], indirect=True)
 async def test_new_name_skips_taken(hass: HomeAssistant, loaded):
-    await press(hass)
+    await save(hass)
     assert list(saved(loaded)) == ["Profil 2", "Profil 3"]
 
 
@@ -166,7 +172,9 @@ TWO = {"profiles": [{"name": "Normal", "points": LAMP_POINTS}, {"name": "Urlaub"
 
 async def open_profile(hass: HomeAssistant, e: MockConfigEntry, name: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(e.entry_id)
-    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["settings", "profiles"]
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["settings", "profiles_menu"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["save_profile", "profiles"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles"})
     assert result["step_id"] == "profiles"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"profiles": name})
@@ -201,9 +209,12 @@ async def test_options_delete_all(hass: HomeAssistant, loaded):
         assert result["type"] is FlowResultType.CREATE_ENTRY
         await hass.async_block_till_done()
     assert loaded.options == {"keep_connected": True}
-    # Without profiles the options open the settings directly, as before.
+    assert hass.states.get(SELECT) is None
+    # Without profiles, profiles_menu jumps directly to the save_profile form.
     result = await hass.config_entries.options.async_init(loaded.entry_id)
-    assert result["type"] is FlowResultType.FORM and result["step_id"] == "settings"
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["settings", "profiles_menu"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "save_profile"
 
 
 @pytest.mark.parametrize("loaded", [TWO], indirect=True)
@@ -245,7 +256,7 @@ async def test_save_uses_fresh_list(hass: HomeAssistant, loaded):
 async def test_save_rejects_duplicate_times(hass: HomeAssistant, loaded, lamp: FakeLamp):
     lamp.pro = bytes((2, 9, 0, 1, 1, 1, 1, 1, 9, 0, 2, 2, 2, 2, 2))
     with pytest.raises(HomeAssistantError, match="Invalid professional program"):
-        await press(hass)
+        await save(hass)
     assert "profiles" not in loaded.options
     assert profiles.load({"profiles": [{"name": "x", "points": [[540, 1, 1, 1, 1, 1], [540, 2, 2, 2, 2, 2]]}]}) == []
 
@@ -254,7 +265,7 @@ async def test_save_ignores_unreadable_program(hass: HomeAssistant, loaded, lamp
     """If the lamp's new program cannot be decoded, the old one must not be saved as if it were fresh."""
     lamp.pro = bytes((13,)) + bytes(13 * 7)
     with pytest.raises(HomeAssistantError, match="no readable professional program"):
-        await press(hass)
+        await save(hass)
     assert "profiles" not in loaded.options
 
 
@@ -262,12 +273,12 @@ async def test_save_error_in_diagnostics(hass: HomeAssistant, loaded, lamp: Fake
     lamp.offline = True
     await loaded.runtime_data.link.disconnect()
     with pytest.raises(HomeAssistantError):
-        await press(hass)
+        await save(hass)
     assert loaded.runtime_data.stats.last_error
 
 
 async def test_select_only_active_in_professional(hass: HomeAssistant, loaded, lamp: FakeLamp):
-    await press(hass)
+    await save(hass)
     assert hass.states.get(SELECT).state == STATE_UNKNOWN  # lamp in manual: program stored, not running
     await select(hass, "Profil 1")
     assert hass.states.get(SELECT).state == "Profil 1"
@@ -288,13 +299,13 @@ async def test_save_needs_program_in_this_answer(hass: HomeAssistant, loaded, la
     lamp.full_status = lambda: {k: v for k, v in full().items() if k != 13}
     lamp.pro = bytes((2, 8, 0, 0, 0, 0, 0, 0, 12, 0, 10, 20, 30, 40, 50))
     with pytest.raises(HomeAssistantError, match="no readable professional program"):
-        await press(hass)
+        await save(hass)
     assert "profiles" not in loaded.options
 
 
 async def test_select_unknown_when_program_unreadable(hass: HomeAssistant, loaded, lamp: FakeLamp):
     await set_mode(hass, "professional")
-    await press(hass)
+    await save(hass)
     assert hass.states.get(SELECT).state == "Profil 1"
     lamp.pro = bytes((13,)) + bytes(13 * 7)  # picked in the app, but not readable for Home Assistant
     await loaded.runtime_data.async_refresh()
@@ -305,6 +316,7 @@ async def test_select_unknown_when_program_unreadable(hass: HomeAssistant, loade
 @pytest.mark.parametrize("loaded", [TWO], indirect=True)
 async def test_options_profiles_emptied_meanwhile(hass: HomeAssistant, loaded):
     result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
     hass.config_entries.async_update_entry(loaded, options={"keep_connected": True})
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles"})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "profile_gone"
@@ -323,7 +335,7 @@ FUTURE = {"name": "Zukunft", "points": [[600, 1, 2, 3, 4, 5, 6]]}  # e.g. writte
 
 @pytest.mark.parametrize("loaded", [{"profiles": [{"name": "Gut", "points": OTHER_POINTS}, FUTURE]}], indirect=True)
 async def test_unreadable_entries_survive_saving(hass: HomeAssistant, loaded):
-    await press(hass)
+    await save(hass)
     assert list(saved(loaded)) == ["Gut", "Profil 2", "Zukunft"]
     assert loaded.options["profiles"][-1] == FUTURE
     result = await open_profile(hass, loaded, "Gut")
@@ -335,58 +347,111 @@ async def test_unreadable_entries_survive_saving(hass: HomeAssistant, loaded):
 @pytest.mark.parametrize("loaded", [{"profiles": [FUTURE]}], indirect=True)
 async def test_only_unreadable_entries_kept_by_settings(hass: HomeAssistant, loaded):
     result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     assert result["step_id"] == "settings"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"keep_connected": False})
     await hass.async_block_till_done()
     assert loaded.options["profiles"] == [FUTURE]
 
 
-async def test_save_with_custom_name_text_and_service(hass: HomeAssistant, loaded, lamp: FakeLamp):
-    name_entity = f"text.{PREFIX}_profile_name"
-    assert hass.states.get(name_entity).state == ""
+async def test_save_with_custom_name_options_and_service(hass: HomeAssistant, loaded, lamp: FakeLamp):
     await set_mode(hass, "professional")
 
-    # Naming via the Profile name text entity + Save button clears the text box after saving.
-    await hass.services.async_call(
-        "text", "set_value", {"entity_id": name_entity, "value": "  Coral Daylight  "}, blocking=True
-    )
-    assert hass.states.get(name_entity).state == "Coral Daylight"
-    await press(hass)
+    # Save via Options → Schedule profiles (jumps straight to save_profile when empty)
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "save_profile"
+    flow = result["flow_id"]
+    result = await hass.config_entries.options.async_configure(flow, {"name": "   "})
+    assert result["errors"] == {"name": "name_empty"}
+    result = await hass.config_entries.options.async_configure(flow, {"name": "x" * (PROFILE_NAME_MAX + 1)})
+    assert result["errors"] == {"name": "name_too_long"}
+    result = await hass.config_entries.options.async_configure(flow, {"name": "  Coral Daylight  "})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
     assert saved(loaded) == {"Coral Daylight": LAMP_POINTS}
     assert hass.states.get(SELECT).state == "Coral Daylight"
-    assert hass.states.get(name_entity).state == ""
+
+    # Duplicate program & duplicate name checks in Options flow
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save_profile"})
+    flow = result["flow_id"]
+    result = await hass.config_entries.options.async_configure(flow, {"name": "Coral Daylight"})
+    assert result["errors"] == {"name": "name_taken"}
+    result = await hass.config_entries.options.async_configure(flow, {"name": "Another Name"})
+    assert result["errors"] == {"base": "profile_exists"}
 
     # Naming via the fluvalble.save_profile service directly
     lamp.pro = bytes((2, 8, 0, 0, 0, 0, 0, 0, 12, 0, 10, 20, 30, 40, 50))
-    await hass.services.async_call(
-        DOMAIN,
-        "save_profile",
-        {"entity_id": f"light.{PREFIX}_light", "name": "  Evening Blue  "},
-        blocking=True,
-    )
+    await save(hass, name="  Evening Blue  ")
     assert saved(loaded) == {"Coral Daylight": LAMP_POINTS, "Evening Blue": OTHER_POINTS}
     assert hass.states.get(SELECT).state == "Evening Blue"
 
-    # Validation: duplicate name, explicit blank name, too long name
+    # Validation via service: duplicate name, explicit blank name, too long name
     lamp.pro = bytes((2, 7, 0, 0, 0, 0, 0, 0, 11, 0, 5, 5, 5, 5, 5))
     with pytest.raises(HomeAssistantError, match="already named Coral Daylight"):
-        await hass.services.async_call(
-            DOMAIN,
-            "save_profile",
-            {"entity_id": f"light.{PREFIX}_light", "name": "Coral Daylight"},
-            blocking=True,
-        )
+        await save(hass, name="Coral Daylight")
     with pytest.raises(HomeAssistantError, match="enter a profile name"):
-        await hass.services.async_call(
-            DOMAIN,
-            "save_profile",
-            {"entity_id": f"light.{PREFIX}_light", "name": "   "},
-            blocking=True,
-        )
+        await save(hass, name="   ")
     with pytest.raises(HomeAssistantError, match=f"at most {PROFILE_NAME_MAX} characters"):
-        await hass.services.async_call(
-            DOMAIN,
-            "save_profile",
-            {"entity_id": f"light.{PREFIX}_light", "name": "x" * (PROFILE_NAME_MAX + 1)},
-            blocking=True,
+        await save(hass, name="x" * (PROFILE_NAME_MAX + 1))
+
+
+async def test_options_save_profile_errors(hass: HomeAssistant, loaded, lamp: FakeLamp):
+    """Cover every error path in the Options → Schedule profiles → Save form."""
+
+    async def submit(name: str) -> dict[str, Any]:
+        result = await hass.config_entries.options.async_init(loaded.entry_id)
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "profiles_menu"})
+        if result["type"] is FlowResultType.MENU:
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"next_step_id": "save_profile"}
+            )
+        return await hass.config_entries.options.async_configure(result["flow_id"], {"name": name})
+
+    # Lamp holds no professional program
+    lamp.pro = bytes((0,))
+    assert (await submit("Empty"))["errors"] == {"base": "no_pro_program"}
+
+    # Lamp holds unreadable professional program (bad length / duplicate timestamps)
+    lamp.pro = bytes((13,)) + bytes(13 * 7)
+    assert (await submit("Broken"))["errors"] == {"base": "pro_unreadable"}
+    lamp.pro = bytes((2, 9, 0, 1, 1, 1, 1, 1, 9, 0, 2, 2, 2, 2, 2))
+    assert (await submit("DupTime"))["errors"] == {"base": "pro_unreadable"}
+
+    # Lamp unreachable
+    lamp.pro = bytes((2, 8, 0, 0, 0, 0, 0, 0, 12, 0, 10, 20, 30, 40, 50))
+    lamp.offline = True
+    await loaded.runtime_data.link.disconnect()
+    assert (await submit("Offline"))["errors"] == {"base": "lamp_unreachable"}
+    lamp.offline = False
+
+    # Race: name becomes taken while waiting for link.status()
+    orig_status = loaded.runtime_data.link.status
+
+    async def status_with_race():
+        res = await orig_status()
+        hass.config_entries.async_update_entry(
+            loaded, options={"keep_connected": True, "profiles": [{"name": "Race", "points": LAMP_POINTS}]}
         )
+        return res
+
+    with patch.object(loaded.runtime_data.link, "status", side_effect=status_with_race):
+        assert (await submit("Race"))["errors"] == {"name": "name_taken"}
+
+    # Too many profiles
+    hass.config_entries.async_update_entry(
+        loaded,
+        options={
+            "keep_connected": True,
+            "profiles": [{"name": f"P{n}", "points": [[n, 1, 1, 1, 1, 1]]} for n in range(1, PROFILES_MAX + 1)],
+        },
+    )
+    assert (await submit("Extra"))["errors"] == {"base": "too_many_profiles"}
+
+    # Unloaded entry → no_lamp_state
+    await hass.config_entries.async_unload(loaded.entry_id)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(loaded, options={"keep_connected": True})
+    assert (await submit("Unloaded"))["errors"] == {"base": "no_lamp_state"}

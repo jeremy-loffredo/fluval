@@ -196,6 +196,8 @@ async def test_options_list_proxies(hass: HomeAssistant, lamp: FakeLamp):
         ),
     ):
         result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     assert result["type"] is FlowResultType.FORM
     selector = result["data_schema"].schema["preferred_proxy"]
     options = {o["value"]: o["label"] for o in selector.config["options"]}
@@ -230,6 +232,7 @@ async def test_options_labels_english(hass: HomeAssistant, lamp: FakeLamp):
     entry = await setup_with(hass, preferred_proxy="AA:AA:AA:AA:AA:AA")
     with patch("custom_components.fluvalble.config_flow.bluetooth.async_current_scanners", return_value=[]):
         result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settings"})
     options = {o["value"]: o["label"] for o in result["data_schema"].schema["preferred_proxy"].config["options"]}
     assert options == {"auto": "Automatic (best signal)", "AA:AA:AA:AA:AA:AA": "AA:AA:AA:AA:AA:AA (not seen right now)"}
     await hass.config_entries.async_unload(entry.entry_id)
