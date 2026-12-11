@@ -13,7 +13,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify
 import voluptuous as vol
 
-from .const import CONF_KEEP_CONNECTED, DOMAIN, WEEKDAYS
+from .const import CONF_KEEP_CONNECTED, CONF_WEATHER, DOMAIN, WEEKDAYS
 from .coordinator import FluvalCoordinator
 from .products import ALL_CHANNELS
 from .protocol import ALL_EFFECTS
@@ -28,14 +28,15 @@ PLATFORMS = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
-    Platform.TEXT,
 ]
 
 type FluvalConfigEntry = ConfigEntry[FluvalCoordinator]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _PERCENT = vol.All(vol.Coerce(int), vol.Range(min=0, max=100))
+_RAMP = vol.All(vol.Coerce(int), vol.Range(min=0, max=240))
 _PRO_CHANNELS: dict[vol.Marker, object] = {vol.Optional(c, default=0): _PERCENT for c in ALL_CHANNELS}
+_AUTO_CHANNELS: dict[vol.Marker, object] = {vol.Optional(c): _PERCENT for c in ALL_CHANNELS}
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -102,10 +103,35 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
+        "set_auto_program",
+        entity_domain=LIGHT_DOMAIN,
+        schema={
+            vol.Required("sunrise"): _minutes,
+            vol.Optional("sunrise_ramp_min", default=60): _RAMP,
+            vol.Required("sunset"): _minutes,
+            vol.Optional("sunset_ramp_min", default=60): _RAMP,
+            vol.Optional("sleep"): vol.Any(None, _minutes),
+            vol.Required("day"): vol.Schema(_AUTO_CHANNELS),
+            vol.Optional("night", default={}): vol.Schema(_AUTO_CHANNELS),
+            vol.Optional("activate", default=True): cv.boolean,
+        },
+        func="async_set_auto_program",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
         "save_profile",
         entity_domain=LIGHT_DOMAIN,
         schema={vol.Optional("name"): cv.string},
         func="async_save_profile",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "save_preset",
+        entity_domain=LIGHT_DOMAIN,
+        schema={vol.Required("name"): cv.string},
+        func="async_save_preset",
     )
     return True
 
@@ -118,11 +144,36 @@ def _minutes(value: object) -> int:
 async def async_setup_entry(hass: HomeAssistant, entry: FluvalConfigEntry) -> bool:
     coordinator = FluvalCoordinator(hass, entry)
     coordinator.object_prefix = _object_prefix(hass, entry, coordinator.address)
+    _prune_unused_entities(hass, entry, coordinator)
     entry.runtime_data = coordinator
     await coordinator.async_start()
     entry.async_on_unload(coordinator.async_stop)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _prune_unused_entities(hass: HomeAssistant, entry: ConfigEntry, coordinator: FluvalCoordinator) -> None:
+    """Remove obsolete or feature-gated entity registry rows so the device page stays free of ghosts."""
+    reg = er.async_get(hass)
+    uid_prefix = coordinator.address.replace(":", "")
+    removable: list[tuple[str, str]] = [
+        ("text", f"{uid_prefix}_profile_name"),
+        ("button", f"{uid_prefix}_save_profile"),
+    ]
+    if not entry.options.get(CONF_WEATHER):
+        removable.extend(
+            [
+                ("select", f"{uid_prefix}_weather_effects"),
+                ("number", f"{uid_prefix}_weather_effect_minutes"),
+            ]
+        )
+    if not coordinator.profiles:
+        removable.append(("select", f"{uid_prefix}_profile"))
+    if not coordinator.product.supports_presets:
+        removable.append(("select", f"{uid_prefix}_preset"))
+    for domain, unique_id in removable:
+        if entity_id := reg.async_get_entity_id(domain, DOMAIN, unique_id):
+            reg.async_remove(entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FluvalConfigEntry) -> bool:

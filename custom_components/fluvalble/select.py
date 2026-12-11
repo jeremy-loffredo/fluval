@@ -1,4 +1,4 @@
-"""Modus der Lampe (manuell, Automatik, Profi) und gespeicherte Profile (Profi-Programme)."""
+"""Select entities: mode, native effect, model-gated colour presets, saved schedule profiles, and weather trigger."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import FluvalConfigEntry
+from .const import CONF_WEATHER
 from .entity import FluvalEntity
-from .protocol import MODES
+from .protocol import EFFECT_NONE, MODES
 
 PARALLEL_UPDATES = 0
 
@@ -17,13 +18,28 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(
     hass: HomeAssistant, entry: FluvalConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities(
-        [
-            FluvalMode(entry.runtime_data, "mode", "mode"),
-            WeatherEffects(entry.runtime_data, "weather_effects", "weather_effects"),
-            FluvalProfile(entry.runtime_data, "profile", "profile"),
-        ]
-    )
+    c = entry.runtime_data
+    entities: list[SelectEntity] = [
+        FluvalMode(c, "mode", "mode"),
+        FluvalEffect(c, "effect", "effect"),
+    ]
+    if c.product.supports_presets:
+        entities.append(FluvalPreset(c, "preset", "preset"))
+    if entry.options.get(CONF_WEATHER):
+        entities.append(WeatherEffects(c, "weather_effects", "weather_effects"))
+    if c.profiles:
+        entities.append(FluvalProfile(c, "profile", "profile"))
+    else:
+        added = False
+
+        def add_profile() -> None:
+            nonlocal added
+            if not added:
+                added = True
+                async_add_entities([FluvalProfile(c, "profile", "profile")])
+
+        c._on_first_profile = add_profile
+    async_add_entities(entities)
 
 
 class FluvalMode(FluvalEntity, SelectEntity):
@@ -38,8 +54,42 @@ class FluvalMode(FluvalEntity, SelectEntity):
         await self.coordinator.async_set_mode(option)
 
 
+class FluvalEffect(FluvalEntity, SelectEntity):
+    """One-click native lamp effect selector (4 effects on Reef/Plant, 11 on AquaSky 3.0)."""
+
+    _platform = "select"
+
+    @property
+    def options(self) -> list[str]:
+        return [EFFECT_NONE, *self.coordinator.product.effects]
+
+    @property
+    def current_option(self) -> str:
+        return self.coordinator.product.effect_names.get(self.coordinator.state.effect or 0, EFFECT_NONE)
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.async_set_effect(self.coordinator.product.effects.get(option, 0))
+
+
+class FluvalPreset(FluvalEntity, SelectEntity):
+    """Manual colour presets (built-in RGBW presets, lamp onboard P1–P4, and local custom presets)."""
+
+    _platform = "select"
+
+    @property
+    def options(self) -> list[str]:
+        return list(self.coordinator.all_presets())
+
+    @property
+    def current_option(self) -> str | None:
+        return self.coordinator.active_preset()
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.async_apply_preset(option)
+
+
 class WeatherEffects(FluvalEntity, SelectEntity):
-    """Effekte nach echtem Wetter: aus / nur Gewitter / Gewitter + Wolken."""
+    """Effekte nach echtem Wetter: aus / nur Gewitter / Gewitter + Wolken (only created when weather is set)."""
 
     _platform = "select"
     _attr_entity_category = EntityCategory.CONFIG
@@ -55,14 +105,14 @@ class WeatherEffects(FluvalEntity, SelectEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
-        return {"weather_entity": self.coordinator.config_entry.options.get("weather_entity")}
+        return {"weather_entity": self.coordinator.config_entry.options.get(CONF_WEATHER)}
 
     async def async_select_option(self, option: str) -> None:
         self.coordinator.set_weather_fx(mode=option)
 
 
 class FluvalProfile(FluvalEntity, SelectEntity):
-    """Saved profiles: picking one writes it as the professional program and switches to mode professional."""
+    """Saved schedule profiles: picking one writes it as the professional program and switches to professional."""
 
     _platform = "select"
 

@@ -26,7 +26,51 @@
         "title": "Options",
         "menu_options": {
           "settings": "Settings",
-          "profiles": "Rename or delete a profile"
+          "presets_menu": "Colour presets",
+          "profiles_menu": "Schedule profiles"
+        }
+      },
+      "presets_menu": {
+        "title": "Colour presets",
+        "menu_options": {
+          "save_preset": "Save current colours as preset",
+          "presets": "Rename or delete a colour preset"
+        }
+      },
+      "save_preset": {
+        "title": "Save colour preset",
+        "description": "Saves the current channel mix ({levels}) as a custom local colour preset.",
+        "data": {
+          "name": "Preset name"
+        }
+      },
+      "presets": {
+        "title": "Colour presets",
+        "description": "Pick a saved custom colour preset to rename or delete.",
+        "data": {
+          "color_presets": "Colour preset"
+        }
+      },
+      "preset": {
+        "title": "Colour preset {name}",
+        "description": "Channel levels (%): {levels}",
+        "data": {
+          "name": "Name",
+          "delete": "Delete preset"
+        }
+      },
+      "profiles_menu": {
+        "title": "Schedule profiles",
+        "menu_options": {
+          "save_profile": "Save current lamp schedule as profile",
+          "profiles": "Rename or delete a schedule profile"
+        }
+      },
+      "save_profile": {
+        "title": "Save schedule profile",
+        "description": "Reads the 24-hour Professional schedule currently in the lamp and saves it locally in Home Assistant.",
+        "data": {
+          "name": "Profile name"
         }
       },
       "settings": {
@@ -43,14 +87,14 @@
         }
       },
       "profiles": {
-        "title": "Profiles",
-        "description": "Profiles are saved professional programs. New ones come from the lamp: pick a profile in the Fluval app, then press the button \"Save program as profile\".",
+        "title": "Schedule profiles",
+        "description": "Schedule profiles are saved 24-hour Professional programs.",
         "data": {
-          "profiles": "Profile"
+          "profiles": "Schedule profile"
         }
       },
       "profile": {
-        "title": "Profile {name}",
+        "title": "Schedule profile {name}",
         "description": "Points (time, channels in %): {points}",
         "data": {
           "name": "Name",
@@ -60,11 +104,19 @@
     },
     "error": {
       "name_empty": "Please enter a name.",
-      "name_taken": "Another profile already has this name.",
-      "name_too_long": "The name may have at most 100 characters."
+      "name_taken": "Another entry already uses this name.",
+      "name_too_long": "The name may have at most 100 characters.",
+      "no_lamp_state": "The lamp has not reported its current state yet.",
+      "too_many_presets": "At most 20 custom colour presets can be saved. Delete one first.",
+      "too_many_profiles": "At most 20 schedule profiles can be saved. Delete one first.",
+      "lamp_unreachable": "Could not reach the lamp right now. Try again.",
+      "pro_unreadable": "The lamp reported no readable professional schedule.",
+      "no_pro_program": "The lamp holds no professional schedule.",
+      "profile_exists": "The schedule currently in the lamp is already saved."
     },
     "abort": {
-      "profile_gone": "The profile no longer exists. Please open the options again."
+      "profile_gone": "The profile no longer exists. Please open the options again.",
+      "preset_gone": "The colour preset no longer exists. Please open the options again."
     }
   },
   "entity": {
@@ -146,18 +198,33 @@
           "storm_clouds": "Thunderstorm + clouds"
         }
       },
+      "effect": {
+        "name": "Effect",
+        "state": {
+          "off": "Off",
+          "thunderstorm": "Thunderstorm",
+          "lightning": "Lightning",
+          "sun_and_lightning": "Sun and lightning",
+          "colour_cycle": "Colour cycle",
+          "mostly_sunny": "Mostly sunny",
+          "partly_sunny": "Partly sunny",
+          "partly_cloudy": "Partly cloudy",
+          "mostly_cloudy": "Mostly cloudy",
+          "full_moon": "Full moon",
+          "half_moon": "Half moon",
+          "crescent_moon": "Crescent moon"
+        }
+      },
+      "preset": {
+        "name": "Preset"
+      },
       "profile": {
-        "name": "Profile"
+        "name": "Schedule profile"
       }
     },
     "switch": {
       "hold_state": {
         "name": "Hold state"
-      }
-    },
-    "text": {
-      "profile_name": {
-        "name": "Profile name"
       }
     },
     "button": {
@@ -166,9 +233,6 @@
       },
       "reconnect": {
         "name": "Reconnect"
-      },
-      "save_profile": {
-        "name": "Save program as profile"
       }
     },
     "binary_sensor": {
@@ -284,13 +348,61 @@
         }
       }
     },
+    "set_auto_program": {
+      "name": "Set automatic program",
+      "description": "Writes sunrise, sunset, sleep time, and day/night channel levels as the lamp's Automatic schedule.",
+      "fields": {
+        "sunrise": {
+          "name": "Sunrise",
+          "description": "Sunrise start time (HH:MM)."
+        },
+        "sunrise_ramp_min": {
+          "name": "Sunrise ramp",
+          "description": "Sunrise fade duration in minutes (0–240)."
+        },
+        "sunset": {
+          "name": "Sunset",
+          "description": "Sunset end time (HH:MM)."
+        },
+        "sunset_ramp_min": {
+          "name": "Sunset ramp",
+          "description": "Sunset fade duration in minutes (0–240)."
+        },
+        "sleep": {
+          "name": "Sleep",
+          "description": "Night shutoff time (HH:MM), or omit to keep night levels until sunrise."
+        },
+        "day": {
+          "name": "Day channels",
+          "description": "Map of model channels (0–100 %) for daytime."
+        },
+        "night": {
+          "name": "Night channels",
+          "description": "Map of model channels (0–100 %) for nighttime."
+        },
+        "activate": {
+          "name": "Switch to automatic",
+          "description": "Switch the mode to automatic afterwards."
+        }
+      }
+    },
     "save_profile": {
-      "name": "Save program as profile",
-      "description": "Saves the lamp's active professional program as a named profile.",
+      "name": "Save schedule as profile",
+      "description": "Saves the lamp's active 24-hour Professional schedule as a named profile.",
       "fields": {
         "name": {
           "name": "Name",
-          "description": "Profile name (optional; if omitted, uses the Profile name input or automatic numbering)."
+          "description": "Schedule profile name (optional; if omitted, uses automatic numbering)."
+        }
+      }
+    },
+    "save_preset": {
+      "name": "Save colour preset",
+      "description": "Saves the current manual channel mix as a local colour preset.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Colour preset name."
         }
       }
     }
@@ -319,6 +431,9 @@
     },
     "bad_points": {
       "message": "Invalid professional program: {error}"
+    },
+    "bad_auto": {
+      "message": "Invalid automatic program: {error}"
     },
     "unknown_channel": {
       "message": "This lamp has no channel {channels}. Channels: {valid}."
@@ -349,6 +464,24 @@
     },
     "profile_name_too_long": {
       "message": "The profile name may have at most {max} characters."
+    },
+    "unknown_preset": {
+      "message": "There is no colour preset named {name}."
+    },
+    "presets_not_supported": {
+      "message": "This lamp model does not support colour presets."
+    },
+    "preset_name_empty": {
+      "message": "Please enter a preset name."
+    },
+    "preset_name_taken": {
+      "message": "Another preset is already named {name}."
+    },
+    "too_many_presets": {
+      "message": "At most {max} custom colour presets can be saved. Delete one in the options first."
+    },
+    "no_lamp_state": {
+      "message": "The lamp has not reported its current state yet."
     }
   },
   "issues": {

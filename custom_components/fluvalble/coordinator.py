@@ -31,11 +31,12 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from . import profiles as profile_store, protocol
+from . import presets as preset_store, profiles as profile_store, protocol
 from .ble import FluvalError, FluvalLink
 from .const import (
     BACKOFF_AFTER,
     BACKOFF_MAX_STEPS,
+    CONF_COLOR_PRESETS,
     CONF_KEEP_CONNECTED,
     CONF_MAC,
     CONF_PREFERRED_PROXY,
@@ -49,6 +50,7 @@ from .const import (
     POLL_CONNECTED,
     POLL_MAX,
     POLL_ON_DEMAND,
+    PRESETS_MAX,
     PROFILE_NAME_MAX,
     PROFILES_MAX,
     PROXY_AUTO,
@@ -72,6 +74,7 @@ from .protocol import (
     CHANNELS,
     KEY_CHANNELS,
     MODE_CODE,
+    AutoProgram,
     EffectWindow,
     LampState,
     Levels,
@@ -182,7 +185,7 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         self._idle_unsub: CALLBACK_TYPE | None = None
         self._reconnect_unsub: CALLBACK_TYPE | None = None
         self._stopping = False
-        self.profile_name = ""
+        self._on_first_profile: Callable[[], None] | None = None
         self.object_prefix = "fluval"
 
     def _detect_product(self, hass: HomeAssistant, entry: ConfigEntry) -> Product:
@@ -213,6 +216,8 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         if skipped := len(profile_store.unreadable(self.config_entry.options, len(self.product.channels))):
             # Not shown, but kept in the options as they are (profile_store.dump); say so instead of silently.
             self.note(f"{skipped} ungültige Profile in den Optionen übersprungen", logging.WARNING)
+        if skipped_presets := len(preset_store.unreadable(self.config_entry.options, len(self.product.channels))):
+            self.note(f"{skipped_presets} ungültige Farb-Presets in den Optionen übersprungen", logging.WARNING)
         if weather := self.config_entry.options.get(CONF_WEATHER):
             self.config_entry.async_on_unload(async_track_state_change_event(self.hass, weather, self._weather_event))
         self.config_entry.async_on_unload(
@@ -650,6 +655,103 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         if activate:
             await self.async_set_mode(PROFESSIONAL)
 
+    # --- Automatik-Programm (Sonnenaufgang / Sonnenuntergang / Schlafenszeit in der Lampe) -----------------
+
+    async def async_set_auto_program(self, auto: AutoProgram, activate: bool) -> None:
+        """Write sunrise/sunset/sleep and day/night levels to the lamp; optionally switch to automatic mode."""
+        w = self.product.wire
+        try:
+            frame = w.encode_auto(auto)
+        except ProtocolError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="bad_auto", translation_placeholders={"error": str(err)}
+            ) from err
+        wanted = w.decode_auto(frame)
+        await self._command([frame], lambda s: s.auto == wanted)
+        self.note("Automatik-Programm gespeichert")
+        if activate:
+            await self.async_set_mode("automatic")
+
+    # --- Colour presets (built-in per model + onboard lamp P1–P4 + local custom presets) -------------------
+
+    @property
+    def color_presets(self) -> list[preset_store.ColorPreset]:
+        return preset_store.load(self.config_entry.options, len(self.product.channels))
+
+    def reserved_preset_names(self) -> set[str]:
+        return {
+            *self.product.presets,
+            *(f"Lamp P{slot}" for slot in range(1, len(self.product.onboard_preset_keys) + 1)),
+        }
+
+    def all_presets(self) -> dict[str, Levels]:
+        """All selectable manual colour presets for this product (built-in, lamp P1–P4, custom)."""
+        result: dict[str, Levels] = dict(self.product.presets)
+        for slot, levels in sorted(self.state.presets.items()):
+            result[f"Lamp P{slot}"] = levels
+        reserved = self.reserved_preset_names()
+        for preset in self.color_presets:
+            if preset.name not in reserved:
+                result[preset.name] = preset.levels
+        return result
+
+    def active_preset(self) -> str | None:
+        """Preset matching the lamp's current manual channel mix, or None."""
+        if self.state.mode != MANUAL or not self.state.power or self.state.effect or self.state.channels is None:
+            return None
+        return next((name for name, levels in self.all_presets().items() if levels == self.state.channels), None)
+
+    async def async_apply_preset(self, name: str) -> None:
+        levels = self.all_presets().get(name)
+        if levels is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unknown_preset", translation_placeholders={"name": name}
+            )
+        await self.async_set_levels(levels)
+
+    async def async_save_color_preset(self, name: str) -> str:
+        """Save the current channel mix as a local colour preset for preset-capable products."""
+        if not self.product.supports_presets:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="presets_not_supported")
+        chosen = name.strip()
+        if not chosen:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="preset_name_empty")
+        if len(chosen) > PROFILE_NAME_MAX:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="profile_name_too_long",
+                translation_placeholders={"max": str(PROFILE_NAME_MAX)},
+            )
+        if not self.state.complete:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_lamp_state")
+        saved = self.color_presets
+        taken = self.reserved_preset_names() | {p.name for p in saved}
+        if chosen in taken:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="preset_name_taken",
+                translation_placeholders={"name": chosen},
+            )
+        if len(saved) >= PRESETS_MAX:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="too_many_presets",
+                translation_placeholders={"max": str(PRESETS_MAX)},
+            )
+        preset = preset_store.ColorPreset(chosen, self.shown_levels)
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            options={
+                **self.config_entry.options,
+                CONF_COLOR_PRESETS: preset_store.dump(
+                    [*saved, preset], self.config_entry.options, len(self.product.channels)
+                ),
+            },
+        )
+        self.note(f"Farb-Preset „{chosen}“ gespeichert: {preset_store.describe(preset)}")
+        self.async_update_listeners()
+        return chosen
+
     # --- Profiles (saved professional programs, like the profiles in the app) ------------------------------
 
     @property
@@ -675,22 +777,19 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
         self.note(f"Profil „{name}“ wird geladen")
         await self.async_set_pro_program(list(profile.points), activate=True)
 
-    def set_profile_name(self, name: str) -> None:
-        self.profile_name = name.strip()
-        self.async_update_listeners()
-
     async def async_save_profile(self, name: str | None = None) -> str:
         """Save the professional program the lamp holds right now (e.g. picked in the app) as a new profile."""
-        from_field = name is None
-        custom = (self.profile_name if name is None else name).strip()
-        if not from_field and not custom:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="profile_name_empty")
-        if len(custom) > PROFILE_NAME_MAX:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="profile_name_too_long",
-                translation_placeholders={"max": str(PROFILE_NAME_MAX)},
-            )
+        custom = ""
+        if name is not None:
+            custom = name.strip()
+            if not custom:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="profile_name_empty")
+            if len(custom) > PROFILE_NAME_MAX:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="profile_name_too_long",
+                    translation_placeholders={"max": str(PROFILE_NAME_MAX)},
+                )
         try:
             fresh = await self.link.status()
         except FluvalError as err:
@@ -749,9 +848,9 @@ class FluvalCoordinator(DataUpdateCoordinator[LampState]):
                 ),
             },
         )
-        if from_field and custom:
-            self.profile_name = ""
         self.note(f"Profil „{chosen}“ gespeichert: {len(profile.points)} Stützpunkte")
+        if not saved and self._on_first_profile is not None:
+            self._on_first_profile()
         self.async_update_listeners()
         return chosen
 

@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import FluvalConfigEntry
+from .const import CONF_WEATHER
 from .coordinator import FluvalCoordinator
 from .entity import FluvalEntity
 
@@ -17,10 +18,12 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(
     hass: HomeAssistant, entry: FluvalConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities(
+    entities: list[NumberEntity] = [
         FluvalChannel(entry.runtime_data, index) for index in range(len(entry.runtime_data.product.channels))
-    )
-    async_add_entities([WeatherEffectMinutes(entry.runtime_data, "weather_effect_minutes", "weather_effect_minutes")])
+    ]
+    if entry.options.get(CONF_WEATHER):
+        entities.append(WeatherEffectMinutes(entry.runtime_data, "weather_effect_minutes", "weather_effect_minutes"))
+    async_add_entities(entities)
 
 
 class FluvalChannel(FluvalEntity, NumberEntity):

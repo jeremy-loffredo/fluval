@@ -52,6 +52,12 @@
       "weather_effects": {
         "default": "mdi:weather-lightning"
       },
+      "effect": {
+        "default": "mdi:weather-partly-lightning"
+      },
+      "preset": {
+        "default": "mdi:palette-outline"
+      },
       "profile": {
         "default": "mdi:playlist-star"
       }
@@ -64,20 +70,12 @@
         }
       }
     },
-    "text": {
-      "profile_name": {
-        "default": "mdi:tag-text-outline"
-      }
-    },
     "button": {
       "sync_clock": {
         "default": "mdi:clock-check-outline"
       },
       "reconnect": {
         "default": "mdi:bluetooth-connect"
-      },
-      "save_profile": {
-        "default": "mdi:content-save-plus-outline"
       }
     },
     "binary_sensor": {
@@ -113,8 +111,14 @@
     "set_pro_program": {
       "service": "mdi:chart-timeline-variant"
     },
+    "set_auto_program": {
+      "service": "mdi:weather-sunset"
+    },
     "save_profile": {
       "service": "mdi:content-save-plus-outline"
+    },
+    "save_preset": {
+      "service": "mdi:palette-swatch-outline"
     }
   }
 }

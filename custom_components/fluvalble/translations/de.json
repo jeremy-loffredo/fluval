@@ -26,7 +26,51 @@
         "title": "Optionen",
         "menu_options": {
           "settings": "Einstellungen",
-          "profiles": "Profil umbenennen oder löschen"
+          "presets_menu": "Farb-Presets",
+          "profiles_menu": "Zeitplan-Profile"
+        }
+      },
+      "presets_menu": {
+        "title": "Farb-Presets",
+        "menu_options": {
+          "save_preset": "Aktuelle Farben als Preset speichern",
+          "presets": "Farb-Preset umbenennen oder löschen"
+        }
+      },
+      "save_preset": {
+        "title": "Farb-Preset speichern",
+        "description": "Speichert die aktuelle Kanalmischung ({levels}) als eigenes lokales Farb-Preset.",
+        "data": {
+          "name": "Preset-Name"
+        }
+      },
+      "presets": {
+        "title": "Farb-Presets",
+        "description": "Gespeichertes eigenes Farb-Preset zum Umbenennen oder Löschen wählen.",
+        "data": {
+          "color_presets": "Farb-Preset"
+        }
+      },
+      "preset": {
+        "title": "Farb-Preset {name}",
+        "description": "Kanalwerte (%): {levels}",
+        "data": {
+          "name": "Name",
+          "delete": "Preset löschen"
+        }
+      },
+      "profiles_menu": {
+        "title": "Zeitplan-Profile",
+        "menu_options": {
+          "save_profile": "Aktuellen Lampen-Zeitplan als Profil speichern",
+          "profiles": "Zeitplan-Profil umbenennen oder löschen"
+        }
+      },
+      "save_profile": {
+        "title": "Zeitplan-Profil speichern",
+        "description": "Liest den aktuellen 24-Stunden-Profi-Zeitplan aus der Lampe und speichert ihn lokal in Home Assistant.",
+        "data": {
+          "name": "Profilname"
         }
       },
       "settings": {
@@ -43,14 +87,14 @@
         }
       },
       "profiles": {
-        "title": "Profile",
-        "description": "Profile sind gespeicherte Profi-Programme. Neue kommen aus der Lampe: In der Fluval-App ein Profil wählen, dann den Knopf „Programm als Profil speichern“ drücken.",
+        "title": "Zeitplan-Profile",
+        "description": "Zeitplan-Profile sind gespeicherte 24-Stunden-Profi-Programme.",
         "data": {
-          "profiles": "Profil"
+          "profiles": "Zeitplan-Profil"
         }
       },
       "profile": {
-        "title": "Profil {name}",
+        "title": "Zeitplan-Profil {name}",
         "description": "Stützpunkte (Uhrzeit, Kanäle in %): {points}",
         "data": {
           "name": "Name",
@@ -60,11 +104,19 @@
     },
     "error": {
       "name_empty": "Bitte einen Namen eingeben.",
-      "name_taken": "Ein anderes Profil heißt schon so.",
-      "name_too_long": "Der Name darf höchstens 100 Zeichen haben."
+      "name_taken": "Ein anderer Eintrag heißt schon so.",
+      "name_too_long": "Der Name darf höchstens 100 Zeichen haben.",
+      "no_lamp_state": "Die Lampe hat ihren aktuellen Zustand noch nicht gemeldet.",
+      "too_many_presets": "Höchstens 20 eigene Farb-Presets lassen sich speichern. Erst eines löschen.",
+      "too_many_profiles": "Höchstens 20 Zeitplan-Profile lassen sich speichern. Erst eines löschen.",
+      "lamp_unreachable": "Die Lampe ist gerade nicht erreichbar. Bitte noch einmal versuchen.",
+      "pro_unreadable": "Die Lampe hat keinen lesbaren Profi-Zeitplan gemeldet.",
+      "no_pro_program": "In der Lampe ist kein Profi-Zeitplan gespeichert.",
+      "profile_exists": "Der aktuelle Zeitplan der Lampe ist schon gespeichert."
     },
     "abort": {
-      "profile_gone": "Das Profil gibt es nicht mehr. Bitte die Optionen neu öffnen."
+      "profile_gone": "Das Profil gibt es nicht mehr. Bitte die Optionen neu öffnen.",
+      "preset_gone": "Das Farb-Preset gibt es nicht mehr. Bitte die Optionen neu öffnen."
     }
   },
   "entity": {
@@ -146,18 +198,33 @@
           "storm_clouds": "Gewitter + Wolken"
         }
       },
+      "effect": {
+        "name": "Effekt",
+        "state": {
+          "off": "Aus",
+          "thunderstorm": "Gewitter",
+          "lightning": "Blitze",
+          "sun_and_lightning": "Sonne und Blitze",
+          "colour_cycle": "Farbwechsel",
+          "mostly_sunny": "Meist sonnig",
+          "partly_sunny": "Teilweise sonnig",
+          "partly_cloudy": "Teilweise bewölkt",
+          "mostly_cloudy": "Meist bewölkt",
+          "full_moon": "Vollmond",
+          "half_moon": "Halbmond",
+          "crescent_moon": "Mondsichel"
+        }
+      },
+      "preset": {
+        "name": "Farb-Preset"
+      },
       "profile": {
-        "name": "Profil"
+        "name": "Zeitplan-Profil"
       }
     },
     "switch": {
       "hold_state": {
         "name": "Zustand halten"
-      }
-    },
-    "text": {
-      "profile_name": {
-        "name": "Profilname"
       }
     },
     "button": {
@@ -166,9 +233,6 @@
       },
       "reconnect": {
         "name": "Neu verbinden"
-      },
-      "save_profile": {
-        "name": "Programm als Profil speichern"
       }
     },
     "binary_sensor": {
@@ -284,13 +348,61 @@
         }
       }
     },
+    "set_auto_program": {
+      "name": "Automatik-Programm setzen",
+      "description": "Schreibt Sonnenaufgang, Sonnenuntergang, Schlafenszeit sowie Tag- und Nachtwerte als Automatik-Programm in die Lampe.",
+      "fields": {
+        "sunrise": {
+          "name": "Sonnenaufgang",
+          "description": "Startzeit des Sonnenaufgangs (HH:MM)."
+        },
+        "sunrise_ramp_min": {
+          "name": "Sonnenaufgang-Rampe",
+          "description": "Dauer des Sonnenaufgangs in Minuten (0–240)."
+        },
+        "sunset": {
+          "name": "Sonnenuntergang",
+          "description": "Endzeit des Sonnenuntergangs (HH:MM)."
+        },
+        "sunset_ramp_min": {
+          "name": "Sonnenuntergang-Rampe",
+          "description": "Dauer des Sonnenuntergangs in Minuten (0–240)."
+        },
+        "sleep": {
+          "name": "Schlafenszeit",
+          "description": "Ausschaltzeit (HH:MM), oder weglassen für Nachtwerte bis Sonnenaufgang."
+        },
+        "day": {
+          "name": "Tagwerte",
+          "description": "Kanalwerte (0–100 %) für den Tag."
+        },
+        "night": {
+          "name": "Nachtwerte",
+          "description": "Kanalwerte (0–100 %) für die Nacht."
+        },
+        "activate": {
+          "name": "Automatik-Modus einschalten",
+          "description": "Danach gleich auf „automatic“ umschalten."
+        }
+      }
+    },
     "save_profile": {
-      "name": "Programm als Profil speichern",
-      "description": "Speichert das aktive Profi-Programm der Lampe als benanntes Profil.",
+      "name": "Zeitplan als Profil speichern",
+      "description": "Speichert das aktive 24-Stunden-Profi-Programm der Lampe als benanntes Profil.",
       "fields": {
         "name": {
           "name": "Name",
-          "description": "Profilname (optional; ohne Angabe wird das Feld „Profilname“ oder eine automatische Nummer verwendet)."
+          "description": "Profilname (optional; ohne Angabe wird automatisch nummeriert)."
+        }
+      }
+    },
+    "save_preset": {
+      "name": "Farb-Preset speichern",
+      "description": "Speichert die aktuelle manuelle Kanalmischung als lokales Farb-Preset.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name des Farb-Presets."
         }
       }
     }
@@ -319,6 +431,9 @@
     },
     "bad_points": {
       "message": "Ungültiges Profi-Programm: {error}"
+    },
+    "bad_auto": {
+      "message": "Ungültiges Automatik-Programm: {error}"
     },
     "unknown_channel": {
       "message": "Diese Lampe hat keinen Kanal {channels}. Kanäle: {valid}."
@@ -349,6 +464,24 @@
     },
     "profile_name_too_long": {
       "message": "Der Profilname darf höchstens {max} Zeichen haben."
+    },
+    "unknown_preset": {
+      "message": "Es gibt kein Farb-Preset namens {name}."
+    },
+    "presets_not_supported": {
+      "message": "Dieses Lampenmodell unterstützt keine Farb-Presets."
+    },
+    "preset_name_empty": {
+      "message": "Bitte einen Preset-Namen eingeben."
+    },
+    "preset_name_taken": {
+      "message": "Ein anderes Preset heißt schon {name}."
+    },
+    "too_many_presets": {
+      "message": "Höchstens {max} eigene Farb-Presets lassen sich speichern. Erst in den Optionen eines löschen."
+    },
+    "no_lamp_state": {
+      "message": "Die Lampe hat ihren aktuellen Zustand noch nicht gemeldet."
     }
   },
   "issues": {

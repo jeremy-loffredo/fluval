@@ -20,8 +20,10 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 import voluptuous as vol
 
-from . import profiles as profile_store
+from . import presets as preset_store, profiles as profile_store
+from .ble import FluvalError
 from .const import (
+    CONF_COLOR_PRESETS,
     CONF_KEEP_CONNECTED,
     CONF_MAC,
     CONF_MODEL,
@@ -31,7 +33,9 @@ from .const import (
     CONF_WEATHER,
     DEFAULT_KEEP_CONNECTED,
     DOMAIN,
+    PRESETS_MAX,
     PROFILE_NAME_MAX,
+    PROFILES_MAX,
     PROXY_AUTO,
 )
 from .products import (
@@ -42,6 +46,7 @@ from .products import (
     product_for,
     product_id_from_advertisement,
 )
+from .protocol import ProtocolError
 
 
 def product_id(info: bluetooth.BluetoothServiceInfoBleak) -> int | None:
@@ -134,37 +139,209 @@ class FluvalConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class FluvalOptionsFlow(OptionsFlowWithReload):
-    """Settings; with saved profiles first a menu: settings or rename/delete a profile."""
+    """Options menu: connection settings, colour presets (for RGBW models), and schedule profiles."""
 
     def __init__(self) -> None:
         self._profile: str | None = None
+        self._preset: str | None = None
 
-    def _channel_count(self) -> int:
+    def _product(self) -> Product:
         if (product := product_for(self.config_entry.data.get(CONF_PRODUCT_ID))) is not None:
-            return len(product.channels)
+            return product
         if has_facebd_service(
             self.config_entry.data.get("service_uuids") or (), self.config_entry.data.get("service_data") or {}
         ):
-            return len(AQUASKY_PRODUCT.channels)
-        return len(DEFAULT_PRODUCT.channels)
+            return AQUASKY_PRODUCT
+        return DEFAULT_PRODUCT
+
+    def _channel_count(self) -> int:
+        return len(self._product().channels)
+
+    def _coordinator(self) -> Any:
+        return getattr(self.config_entry, "runtime_data", None)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if profile_store.load(self.config_entry.options, self._channel_count()):
-            return self.async_show_menu(step_id="init", menu_options=["settings", "profiles"])
-        return await self.async_step_settings()
+        menu = ["settings"]
+        if self._product().supports_presets:
+            menu.append("presets_menu")
+        menu.append("profiles_menu")
+        return self.async_show_menu(step_id="init", menu_options=menu)
 
-    def _save(self, settings: dict[str, Any], profiles: list[profile_store.Profile]) -> ConfigFlowResult:
-        """Options = settings plus the profiles and unreadable raw entries (key left out when there are none)."""
-        data = dict(settings)
-        if raw := profile_store.dump(profiles, self.config_entry.options, self._channel_count()):
-            data[CONF_PROFILES] = raw
+    def _save(
+        self,
+        *,
+        settings: dict[str, Any] | None = None,
+        profiles: list[profile_store.Profile] | None = None,
+        presets: list[preset_store.ColorPreset] | None = None,
+    ) -> ConfigFlowResult:
+        """Merge updated settings/profiles/presets while preserving all other options and unreadable entries."""
+        channels = self._channel_count()
+        data = dict(self._settings() if settings is None else settings)
+        kept_profiles = profile_store.load(self.config_entry.options, channels) if profiles is None else profiles
+        if raw_profiles := profile_store.dump(kept_profiles, self.config_entry.options, channels):
+            data[CONF_PROFILES] = raw_profiles
+        kept_presets = preset_store.load(self.config_entry.options, channels) if presets is None else presets
+        if raw_presets := preset_store.dump(kept_presets, self.config_entry.options, channels):
+            data[CONF_COLOR_PRESETS] = raw_presets
         return self.async_create_entry(data=data)
 
     def _settings(self) -> dict[str, Any]:
-        return {k: v for k, v in self.config_entry.options.items() if k != CONF_PROFILES}
+        return {k: v for k, v in self.config_entry.options.items() if k not in (CONF_PROFILES, CONF_COLOR_PRESETS)}
+
+    # --- Colour presets (only for preset-capable products) -------------------------------------------------
+
+    async def async_step_presets_menu(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if preset_store.load(self.config_entry.options, self._channel_count()):
+            return self.async_show_menu(step_id="presets_menu", menu_options=["save_preset", "presets"])
+        return await self.async_step_save_preset()
+
+    def _reserved_preset_names(self) -> set[str]:
+        p = self._product()
+        return {*p.presets, *(f"Lamp P{slot}" for slot in range(1, len(p.onboard_preset_keys) + 1))}
+
+    async def async_step_save_preset(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Save the lamp's current channel mix as a local named colour preset."""
+        coordinator = self._coordinator()
+        levels_text = (
+            "/".join(map(str, coordinator.shown_levels))
+            if coordinator is not None and coordinator.state.complete
+            else "–"
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            saved = preset_store.load(self.config_entry.options, self._channel_count())
+            name = str(user_input.get("name", "")).strip()
+            taken = self._reserved_preset_names() | {p.name for p in saved}
+            if coordinator is None or not coordinator.state.complete:
+                errors["base"] = "no_lamp_state"
+            elif not name:
+                errors["name"] = "name_empty"
+            elif len(name) > PROFILE_NAME_MAX:
+                errors["name"] = "name_too_long"
+            elif name in taken:
+                errors["name"] = "name_taken"
+            elif len(saved) >= PRESETS_MAX:
+                errors["base"] = "too_many_presets"
+            else:
+                new_preset = preset_store.ColorPreset(name, coordinator.shown_levels)
+                return self._save(presets=[*saved, new_preset])
+        return self.async_show_form(
+            step_id="save_preset",
+            data_schema=vol.Schema({vol.Required("name"): TextSelector()}),
+            errors=errors,
+            description_placeholders={"levels": levels_text},
+        )
+
+    async def async_step_presets(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick a saved custom colour preset to rename or delete."""
+        if user_input is not None:
+            self._preset = user_input[CONF_COLOR_PRESETS]
+            return await self.async_step_preset()
+        names = [p.name for p in preset_store.load(self.config_entry.options, self._channel_count())]
+        if not names:
+            return self.async_abort(reason="preset_gone")
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_COLOR_PRESETS, default=names[0]): SelectSelector(
+                    SelectSelectorConfig(options=names, mode=SelectSelectorMode.LIST)
+                )
+            }
+        )
+        return self.async_show_form(step_id="presets", data_schema=schema)
+
+    async def async_step_preset(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Rename or delete one saved custom colour preset."""
+        saved = preset_store.load(self.config_entry.options, self._channel_count())
+        preset = next((p for p in saved if p.name == self._preset), None)
+        if preset is None:
+            return self.async_abort(reason="preset_gone")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            others = [p for p in saved if p is not preset]
+            if user_input.get("delete"):
+                return self._save(presets=others)
+            name = str(user_input.get("name", "")).strip()
+            taken = self._reserved_preset_names() | {p.name for p in others}
+            if not name:
+                errors["name"] = "name_empty"
+            elif len(name) > PROFILE_NAME_MAX:
+                errors["name"] = "name_too_long"
+            elif name in taken:
+                errors["name"] = "name_taken"
+            else:
+                renamed = preset_store.ColorPreset(name, preset.levels)
+                return self._save(presets=[renamed if p is preset else p for p in saved])
+        schema = vol.Schema(
+            {
+                vol.Required("name", default=preset.name): TextSelector(),
+                vol.Required("delete", default=False): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="preset",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"name": preset.name, "levels": preset_store.describe(preset)},
+        )
+
+    # --- Schedule profiles (24-hour professional programs) -------------------------------------------------
+
+    async def async_step_profiles_menu(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if profile_store.load(self.config_entry.options, self._channel_count()):
+            return self.async_show_menu(step_id="profiles_menu", menu_options=["save_profile", "profiles"])
+        return await self.async_step_save_profile()
+
+    async def async_step_save_profile(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Read the lamp's active professional schedule and save it under a user-chosen name."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            coordinator = self._coordinator()
+            name = str(user_input.get("name", "")).strip()
+            saved = profile_store.load(self.config_entry.options, self._channel_count())
+            if not name:
+                errors["name"] = "name_empty"
+            elif len(name) > PROFILE_NAME_MAX:
+                errors["name"] = "name_too_long"
+            elif any(p.name == name for p in saved):
+                errors["name"] = "name_taken"
+            elif len(saved) >= PROFILES_MAX:
+                errors["base"] = "too_many_profiles"
+            elif coordinator is None:
+                errors["base"] = "no_lamp_state"
+            else:
+                try:
+                    fresh = await coordinator.link.status()
+                except FluvalError:
+                    errors["base"] = "lamp_unreachable"
+                else:
+                    w = coordinator.product.wire
+                    points = w.decode_pro(fresh)
+                    if points is None:
+                        errors["base"] = "pro_unreadable"
+                    elif not points:
+                        errors["base"] = "no_pro_program"
+                    else:
+                        try:
+                            w.encode_pro(list(points))
+                        except ProtocolError:
+                            errors["base"] = "pro_unreadable"
+                        else:
+                            current = profile_store.normalize(points)
+                            saved = profile_store.load(self.config_entry.options, self._channel_count())
+                            if any(p.points == current for p in saved):
+                                errors["base"] = "profile_exists"
+                            elif any(p.name == name for p in saved):
+                                errors["name"] = "name_taken"
+                            else:
+                                return self._save(profiles=[*saved, profile_store.Profile(name, current)])
+        return self.async_show_form(
+            step_id="save_profile",
+            data_schema=vol.Schema({vol.Required("name"): TextSelector()}),
+            errors=errors,
+        )
 
     async def async_step_profiles(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Pick the profile to rename or delete."""
+        """Pick the schedule profile to rename or delete."""
         if user_input is not None:
             self._profile = user_input[CONF_PROFILES]
             return await self.async_step_profile()
@@ -181,16 +358,16 @@ class FluvalOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(step_id="profiles", data_schema=schema)
 
     async def async_step_profile(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Rename or delete one profile; the points come from the lamp (button "Save program as profile")."""
+        """Rename or delete one schedule profile."""
         saved = profile_store.load(self.config_entry.options, self._channel_count())
         profile = next((p for p in saved if p.name == self._profile), None)
-        if profile is None:  # changed in the meantime (e.g. the button saved another profile)
+        if profile is None:  # changed in the meantime
             return self.async_abort(reason="profile_gone")
         errors: dict[str, str] = {}
         if user_input is not None:
             others = [p for p in saved if p is not profile]
             if user_input.get("delete"):
-                return self._save(self._settings(), others)
+                return self._save(profiles=others)
             name = str(user_input.get("name", "")).strip()
             if not name:
                 errors["name"] = "name_empty"
@@ -200,7 +377,7 @@ class FluvalOptionsFlow(OptionsFlowWithReload):
                 errors["name"] = "name_taken"
             else:
                 renamed = profile_store.Profile(name, profile.points)
-                return self._save(self._settings(), [renamed if p is profile else p for p in saved])
+                return self._save(profiles=[renamed if p is profile else p for p in saved])
         schema = vol.Schema(
             {
                 vol.Required("name", default=profile.name): TextSelector(),
@@ -216,7 +393,7 @@ class FluvalOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self._save(user_input, profile_store.load(self.config_entry.options, self._channel_count()))
+            return self._save(settings=user_input)
         options = self.config_entry.options
         current = options.get(CONF_KEEP_CONNECTED, DEFAULT_KEEP_CONNECTED)
         preferred = options.get(CONF_PREFERRED_PROXY, PROXY_AUTO)

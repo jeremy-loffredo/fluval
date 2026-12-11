@@ -16,6 +16,7 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_EFFECT,
     ATTR_RGB_COLOR,
+    ATTR_RGBW_COLOR,
     ATTR_TRANSITION,
     ColorMode,
     LightEntity,
@@ -31,6 +32,7 @@ from .const import DOMAIN, WEEKDAYS
 from .entity import FluvalEntity
 from .protocol import (
     EFFECT_NONE,
+    AutoProgram,
     EffectWindow,
     Levels,
     ProPoint,
@@ -55,10 +57,31 @@ def scaled(levels: Levels, brightness: int) -> Levels:
     return tuple(clamp(v * target / top) for v in levels)
 
 
+def levels_to_rgbw(levels: Levels) -> tuple[int, int, int, int]:
+    """Four RGBW percentages → normalized 0–255 RGBW tuple (brightest channel = 255)."""
+    top = max(levels)
+    if top == 0:
+        return (0, 0, 0, 0)
+    r, g, b, w = (round(v * 255 / top) for v in levels)
+    return (r, g, b, w)
+
+
+def rgbw_to_levels(rgbw: tuple[int, int, int, int], brightness: int) -> Levels:
+    """0–255 RGBW tuple + brightness (1–255) → four 0–100 % channel levels."""
+    top = max(rgbw)
+    if top == 0:
+        return (0, 0, 0, 0)
+    scale = max(0, min(255, brightness)) / 255 * 100
+    return tuple(clamp(c / top * scale) for c in rgbw)
+
+
 class FluvalLight(FluvalEntity, LightEntity):
     _platform = "light"
-    _attr_supported_color_modes = {ColorMode.RGB}  # noqa: RUF012 (HA-Konvention)
     _attr_supported_features = LightEntityFeature.EFFECT | LightEntityFeature.TRANSITION
+
+    @property
+    def supported_color_modes(self) -> set[ColorMode]:
+        return {ColorMode.RGBW} if self.coordinator.product.rgbw else {ColorMode.RGB}
 
     @property
     def effect_list(self) -> list[str]:
@@ -70,7 +93,9 @@ class FluvalLight(FluvalEntity, LightEntity):
 
     @property
     def color_mode(self) -> ColorMode:
-        return ColorMode.ONOFF if self.coordinator.state.effect else ColorMode.RGB
+        if self.coordinator.state.effect:
+            return ColorMode.ONOFF
+        return ColorMode.RGBW if self.coordinator.product.rgbw else ColorMode.RGB
 
     @property
     def effect(self) -> str:
@@ -83,12 +108,19 @@ class FluvalLight(FluvalEntity, LightEntity):
         return max(1, round(max(self.coordinator.shown_levels) * 2.55))
 
     @property
+    def rgbw_color(self) -> tuple[int, int, int, int] | None:
+        if not self.coordinator.product.rgbw or self.coordinator.state.effect:
+            return None
+        levels = self.coordinator.shown_levels
+        return levels_to_rgbw(levels if any(levels) else self.coordinator.on_levels())
+
+    @property
     def rgb_color(self) -> tuple[int, int, int] | None:
-        if self.coordinator.state.effect:
+        if self.coordinator.product.rgbw or self.coordinator.state.effect:
             return None
         levels = self.coordinator.shown_levels
         p = self.coordinator.product
-        return levels_to_rgb(levels if any(levels) else self.coordinator.on_levels(), p.xyz, rgbw=p.rgbw)
+        return levels_to_rgb(levels if any(levels) else self.coordinator.on_levels(), p.xyz)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -102,8 +134,8 @@ class FluvalLight(FluvalEntity, LightEntity):
         if (effect := kwargs.get(ATTR_EFFECT)) is not None:
             await c.async_set_effect(p.effects.get(effect) or p.old_effect_names.get(effect, 0))
             return
-        rgb, brightness = kwargs.get(ATTR_RGB_COLOR), kwargs.get(ATTR_BRIGHTNESS)
-        if rgb is None and brightness is None:
+        rgb, rgbw, brightness = kwargs.get(ATTR_RGB_COLOR), kwargs.get(ATTR_RGBW_COLOR), kwargs.get(ATTR_BRIGHTNESS)
+        if rgb is None and rgbw is None and brightness is None:
             if self.is_on:
                 return
             if kwargs.get(ATTR_TRANSITION):
@@ -114,7 +146,10 @@ class FluvalLight(FluvalEntity, LightEntity):
         # Professional mode: start from what the program shows (like the sliders), not the old manual mix.
         program = c.program_levels()
         base = program if program is not None and any(program) else c.on_levels()
-        if rgb is not None:
+        if rgbw is not None:
+            current = max(base) * 2.55 if self.is_on else 255
+            levels = rgbw_to_levels(tuple(rgbw), int(brightness if brightness is not None else current))
+        elif rgb is not None:
             current = max(base) * 2.55 if self.is_on else 255
             levels = rgb_to_levels(
                 tuple(rgb), int(brightness if brightness is not None else current), p.xyz, rgbw=p.rgbw
@@ -174,6 +209,37 @@ class FluvalLight(FluvalEntity, LightEntity):
             activate,
         )
 
+    async def async_set_auto_program(
+        self,
+        sunrise: int,
+        sunrise_ramp_min: int,
+        sunset: int,
+        sunset_ramp_min: int,
+        day: dict[str, int],
+        night: dict[str, int],
+        sleep: int | None = None,
+        activate: bool = True,
+    ) -> None:
+        """Dienst fluvalble.set_auto_program: Automatik-Programm (Sonnenauf-/untergang, Schlafenszeit) setzen."""
+        names = self.coordinator.product.channels
+        for bank in (day, night):
+            if unknown := sorted(set(bank) - set(names)):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="unknown_channel",
+                    translation_placeholders={"channels": ", ".join(unknown), "valid": ", ".join(names)},
+                )
+        auto = AutoProgram(
+            sunrise=sunrise,
+            sunrise_ramp=sunrise_ramp_min,
+            sunset=sunset,
+            sunset_ramp=sunset_ramp_min,
+            sleep=sleep,
+            day=tuple(day.get(c, 0) for c in names),
+            night=tuple(night.get(c, 0) for c in names),
+        )
+        await self.coordinator.async_set_auto_program(auto, activate)
+
     async def async_get_programs(self) -> dict[str, Any]:
         """Dienst fluvalble.get_programs: Automatik-, Profi-Programm und zeitgesteuerte Effekte der Lampe."""
         return self.coordinator.programs()
@@ -181,3 +247,7 @@ class FluvalLight(FluvalEntity, LightEntity):
     async def async_save_profile(self, name: str | None = None) -> None:
         """Dienst fluvalble.save_profile: aktuelles Profi-Programm der Lampe unter einem Namen speichern."""
         await self.coordinator.async_save_profile(name=name)
+
+    async def async_save_preset(self, name: str) -> None:
+        """Dienst fluvalble.save_preset: aktuelle Kanalmischung als lokales Farb-Preset speichern."""
+        await self.coordinator.async_save_color_preset(name)

@@ -31,10 +31,7 @@ BUTTONS = (
         press=lambda c: c.async_identify(),
     ),
     FluvalButtonDescription(
-        key="sync_clock", entity_category=EntityCategory.CONFIG, press=lambda c: c.async_sync_clock()
-    ),
-    FluvalButtonDescription(
-        key="save_profile", entity_category=EntityCategory.CONFIG, press=lambda c: c.async_save_profile()
+        key="sync_clock", entity_category=EntityCategory.DIAGNOSTIC, press=lambda c: c.async_sync_clock()
     ),
     FluvalButtonDescription(
         key="reconnect",
